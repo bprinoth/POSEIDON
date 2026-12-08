@@ -1,5 +1,5 @@
 # %%
-from POSEIDON.high_res import read_high_res_data
+from Papers.ecc_gg.POSEIDON.POSEIDON.high_res import read_high_res_data
 
 planet_name = 'WASP-121b'
 

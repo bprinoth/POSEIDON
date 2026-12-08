@@ -35,7 +35,7 @@ rank = comm.Get_rank()
 allowed_simplex = 1
 
 
-def run_retrieval(planet, star, model, opac, data, priors, wl, P, 
+def run_retrieval(dp, planet, star, model, opac, data, priors, wl, P, 
                   P_ref = None, R_p_ref = None, P_param_set = 1.0e-2, 
                   R = None, retrieval_name = None, He_fraction = 0.17, 
                   N_slice_EM = 2, N_slice_DN = 4, constant_gravity = False,
@@ -90,7 +90,7 @@ def run_retrieval(planet, star, model, opac, data, priors, wl, P,
         retrieval_name = model_name + '_' + retrieval_name
 
     # Identify output directory location
-    output_dir = './POSEIDON_output/' + planet_name + '/retrievals/'
+    output_dir = '/data/bibi/Papers/ecc_gg/POSEIDON_output/' + planet_name + '/retrievals/'
 
     # Load chemistry grid (e.g. equilibrium chemistry) if option selected
     if X_profile == "chem_eq":
@@ -157,7 +157,7 @@ def run_retrieval(planet, star, model, opac, data, priors, wl, P,
             t0 = time.perf_counter()
 
         # Run MultiNest
-        PyMultiNest_retrieval(planet, star, model, opac, data, prior_types, 
+        PyMultiNest_retrieval(dp, planet, star, model, opac, data, prior_types, 
                                prior_ranges, spectrum_type, wl, P, P_ref,
                                R_p_ref, P_param_set, He_fraction, N_slice_EM, 
                                N_slice_DN, N_params, T_phot_grid, T_het_grid, 
@@ -589,7 +589,7 @@ def CLR_Prior(chem_params_drawn, limit = -12.0):
         return (np.ones(n+1)*(-50.0))    # Fails check -> return dummy array of log values
 
 
-def PyMultiNest_retrieval(planet, star, model, opac, data, prior_types, 
+def PyMultiNest_retrieval(dp, planet, star, model, opac, data, prior_types, 
                           prior_ranges, spectrum_type, wl, P, P_ref_set, 
                           R_p_ref_set, P_param_set, He_fraction, N_slice_EM, 
                           N_slice_DN, N_params, T_phot_grid, T_het_grid, 
@@ -943,7 +943,7 @@ def PyMultiNest_retrieval(planet, star, model, opac, data, prior_types,
             _, _, _, high_res_params = split_params(cube, N_params_cum)
 
             # Compute the log-likelihood relevant for high-resolution retrievals
-            loglikelihood = loglikelihood_high_res(wl, spectrum, F_s_obs, data,
+            loglikelihood = loglikelihood_high_res(dp, wl, spectrum, F_s_obs, data,
                                                    spectrum_type, high_res_method,
                                                    high_res_params, high_res_param_names)
             
@@ -1128,6 +1128,7 @@ def retrieved_samples(planet, star, model, opac, data, retrieval_name, wl, P,
                                       I_phot_grid, I_het_grid, y_p, F_s_obs,
                                       constant_gravity, chemistry_grid)
 
+        
         # Based on first model, create arrays to store retrieved temperature, spectrum, and mixing ratios
         if (i == 0):
 
@@ -1163,6 +1164,9 @@ def retrieved_samples(planet, star, model, opac, data, retrieval_name, wl, P,
 
         if model['high_res_method'] is None:
             ymodel_samples[i,:] = ymodel
+
+        else:
+            ymodel_samples = 0
             
     # Compute 1 and 2 sigma confidence intervals for P-T and mixing ratio profiles and spectrum
         
@@ -1276,7 +1280,7 @@ def get_retrieved_atmosphere(planet, model, P, P_ref_set = 10, R_p_ref_set = Non
     else:
 
         # Identify output directory location
-        output_dir = './POSEIDON_output/' + planet_name + '/retrievals/'
+        output_dir = '/data/bibi/Papers/ecc_gg/POSEIDON_output/' + planet_name + '/retrievals/'
 
         # Load relevant output directory
         output_prefix = model['model_name'] + '-'
@@ -1432,7 +1436,7 @@ def Bayesian_model_comparison(planet_name, model_1, model_2,
     n_params_2 = len(model_2['param_names'])
 
     # Access directory containing raw MultiNest files
-    output_dir = './POSEIDON_output/' + planet_name + '/retrievals/MultiNest_raw/'
+    output_dir = '/data/bibi/Papers/ecc_gg/POSEIDON_output/' + planet_name + '/retrievals/MultiNest_raw/'
 
     # Change directory into MultiNest result file folder
     os.chdir(output_dir)

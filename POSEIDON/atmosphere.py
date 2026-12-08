@@ -2072,6 +2072,7 @@ def profiles(P, R_p, g_0, PT_profile, X_profile, PT_state, P_ref, R_p_ref,
 
     
     # Check if any mixing ratios are negative (i.e. trace species sum to > 1, so bulk < 0)
+    
     if (np.any(X[0,:,:,:] < 0.0)): 
         
         # Quit computations if model rejected
@@ -2101,7 +2102,30 @@ def profiles(P, R_p, g_0, PT_profile, X_profile, PT_state, P_ref, R_p_ref,
     
     # Calculate mean molecular mass
     mu = compute_mean_mol_mass(P, X, N_species, N_sectors, N_zones, masses_all)
-        
+    
+    # DEBUGGING    
+    # print("P first 10:", P[:10])
+    # print("P last 10:", P[-10:])
+
+    # print("T first 10:", T[:10])
+    # print("T last 10:", T[-10:])
+
+    # print("P increasing:", np.all(np.diff(P) > 0))
+    # print("P decreasing:", np.all(np.diff(P) < 0))
+    # print("T finite:", np.all(np.isfinite(T)))
+    # print("T positive:", np.all(T > 0))
+    
+    # print("masses_all shape:", np.shape(masses_all))
+    # print("masses_all:", masses_all)
+
+    # print("X shape:", np.shape(X))
+    # print("X layer 79:", np.asarray(X)[:, 79, 0, 0])
+    # print("X layer 80:", np.asarray(X)[:, 80, 0, 0])
+
+    # print("mu layers 75-85:", np.asarray(mu)[75:85, 0, 0])
+
+    # print("mu layers 75-85:", np.asarray(mu)[75:85, 0, 0])
+    
     # Calculate number density and radial profiles
     if (constant_gravity == True):
 
@@ -2112,8 +2136,32 @@ def profiles(P, R_p, g_0, PT_profile, X_profile, PT_state, P_ref, R_p_ref,
 
         n, r, r_up, r_low, dr = radial_profiles(P, T, g_0, R_p, P_ref, 
                                                 R_p_ref, mu, N_sectors, N_zones)
+    
+    
+    # for i in range(len(P)):
+    #     print(
+    #         i,
+    #         f"P={P[i]:.6e}",
+    #         f"T={np.asarray(T).ravel()[i]:.3f}",
+    #         f"r={np.asarray(r).ravel()[i]:.6e}",
+    #     )
+    
+    # print("R_p:", R_p)
+    # print("R_p_ref:", R_p_ref)
+    # print("r first 10:", r[:10])
+    # print("r last 10:", r[-10:])
+    # print("r min:", np.min(r))
+    # print("Negative r indices:", np.where(r < 0)[0])
+    # print("Pressure ratios:", P[75:85] / P[76:86])
+    # print("Temperature:", np.asarray(T).ravel()[75:85])
+    # print("Mean molecular weight:", np.asarray(mu).ravel()[:10])
+    # print("mu shape:", np.shape(mu))
+    # print("Gravity:", g_0)
 
-     # Check if any of the values in r are negative
+    # import pdb
+    # pdb.set_trace()
+    
+    # Check if any of the values in r are negative
     if (np.any(r < 0.0)): 
         
         # Quit computations if model rejected

@@ -9,7 +9,79 @@ import matplotlib.pyplot as plt
 import h5py, time, batman, matplotlib
 from scipy.ndimage import gaussian_filter1d, median_filter
 from scipy.optimize import minimize
+import sys
+sys.path.insert(0, '/home/bibi/GitHub/tayph')
+import tayph.system_parameters as sp
+import astropy.units as u
+import radvel
+from PyAstronomy import modelSuite as ms
+from astropy.io import ascii 
+from astropy.time import Time
 
+def RV_planet_ecc(dp, start=False, end=False, omega=None, ecc=None):
+    
+    if start:
+        RVstar = RV_star_ecc(dp, start=True, omega=omega, ecc=ecc)
+    elif end:
+        RVstar = RV_star_ecc(dp, end=True, omega=omega, ecc=ecc)
+    else:
+        RVstar = RV_star_ecc(dp, omega=omega, ecc=ecc)
+    
+    #RVstar = RV_star_ecc(dp)
+    #vsys = sp.paramget('vsys', dp)
+    Ms = sp.paramget('Ms', dp) * u.Msun
+    Mp = sp.paramget('Mp', dp) * u.Mjup
+
+    RVplanet = -1. * (RVstar) * (Ms / Mp).decompose()
+    return RVplanet
+
+def RV_star_ecc(dp, start=False, end=False, omega=None, ecc=None):
+    
+    
+    K = sp.paramget('K', dp)
+    period = sp.paramget('P', dp)
+    T0 = sp.paramget('Tc', dp)
+    Mstar = sp.paramget('Ms', dp)
+    vsys =  sp.paramget('vsys', dp)
+    incl = sp.paramget('inclination', dp)
+    a = sp.paramget('a', dp)
+    Mp = sp.paramget('Mp', dp)
+    
+    if omega is None: 
+        omega = sp.paramget('omega', dp)
+
+    if ecc is None: 
+        eccentricity = sp.paramget('ecc', dp) 
+    else:
+        eccentricity = ecc
+
+    T_per = radvel.orbit.timetrans_to_timeperi(T0, period, eccentricity, np.radians(omega))
+
+    # converts the mjds in the obs_times files to bjds
+    d=ascii.read(f'{dp}/obs_times',comment="#")
+    mjds = Time(d['col1'], format='mjd')
+    bjds = mjds.jd
+    
+    if start:
+        bjds = mjds.jd
+    elif end:
+        bjds = mjds.jd + sp.texp(dp) / 3600. / 24. / 2 # adds the full exp time so it's at the end.
+    else:
+        bjds = mjds.jd + 0.5 * sp.texp(dp) / 3600. / 24. / 2 # adds the half exp time so it's at the end.
+
+    rv = ms.KeplerRVModel()
+    rv.assignValue({"per1":period,
+                    'K1':K,
+                    'e1':eccentricity,
+                    'tau1':T_per,
+                    'w1':omega,
+                    'mstar':Mstar,
+                    'c0':vsys,
+                    'a1':a,
+                    'msini1':Mp*np.sin(np.radians(incl))})
+    
+    RVs = rv.evaluate(bjds)
+    return RVs - vsys
 
 def airtovac(wlum):
     # Convert wavelengths (microns) in air to wavelengths in vaccuum (empirical).
@@ -140,6 +212,8 @@ def prepare_high_res_data(data_dir, name, spectrum_type, method, flux, wl_grid, 
         elif spectrum_type == "transmission":
             if method.lower() == "sysrem":
                 median = fit_out_transit_spec(flux, transit_weight, spec="median")
+                # careful, if there is none, this will not work! So we need to make sure that it will just take them all. 
+
                 flux /= median
                 uncertainties /= median
                 residuals, Us = fast_filter(flux, uncertainties, sysrem_niter)
@@ -321,6 +395,9 @@ def fit_out_transit_spec(flux, transit_weight, degree=2, spec="median", Print=Tr
     spec_fit = np.zeros_like(flux)
     out_transit = transit_weight == 1
 
+    if sum(out_transit) == 0: # so if there is none
+        out_transit = transit_weight != 1 # take all of them
+
     for i in range(nord):
         # construct a mean spectrum
         if spec == "mean":
@@ -344,7 +421,7 @@ def get_RV_range(Kp_range, Vsys_range, phi):
     return RV_range
 
 
-def cross_correlate(Kp_range, Vsys_range, RV_range, wl, planet_spectrum, data, Print=True):
+def cross_correlate(dp, Kp_range, Vsys_range, RV_range, wl, planet_spectrum, data, Print=True, RV=None):
     if Print:
         time0 = time.time()
     uncertainties = data["uncertainties"]
@@ -357,6 +434,7 @@ def cross_correlate(Kp_range, Vsys_range, RV_range, wl, planet_spectrum, data, P
         V_bary = data["V_bary"]
     except:
         V_bary = np.zeros_like(phi)
+
     if "transit_weight" in data.keys():
         spectrum_type = "transmission"
         transit_weight = data["transit_weight"]
@@ -388,15 +466,30 @@ def cross_correlate(Kp_range, Vsys_range, RV_range, wl, planet_spectrum, data, P
     for phi_i in range(nphi):
         for RV_i in range(nRV):
             f = residuals[:, phi_i, :]
-            CCF = np.sum(f[:, :] * m[RV_i, :, :] / uncertainties[:, phi_i, :] ** 2)
+            CCF = np.nansum(f[:, :] * m[RV_i, :, :] / uncertainties[:, phi_i, :] ** 2)
             CCF_phase_RV[phi_i, RV_i] += CCF
 
     if spectrum_type == "transmission":
-        CCF_phase_RV = (1 - transit_weight[:, None]) * CCF_phase_RV
+        CCF_phase_RV =  CCF_phase_RV 
+        
+        
+    omega_rad = np.radians(sp.paramget('omega', dp))
+    ecc = sp.paramget('ecc', dp)
+    systemic_velocity = sp.paramget('vsys', dp)
 
     for Kp_i, Kp in enumerate(Kp_range):
         for phi_i in range(nphi):
-            RV = Kp * np.sin(2 * np.pi * phi[phi_i]) + Vsys_range + V_bary[phi_i]
+            #RV = Kp * np.sin(2 * np.pi * phi[phi_i]) + Vsys_range #+ V_bary[phi_i]
+            RV = (
+                -Kp * (
+                    np.cos(phi[phi_i] + omega_rad)
+                    + ecc * np.cos(omega_rad)
+                )
+                + systemic_velocity
+                + Vsys_range
+                - V_bary[phi_i]
+            )
+
             CCF_Kp_Vsys[Kp_i] += np.interp(RV, RV_range, CCF_phase_RV[phi_i])
     if Print:
         time1 = time.time()
@@ -407,8 +500,8 @@ def cross_correlate(Kp_range, Vsys_range, RV_range, wl, planet_spectrum, data, P
 def plot_CCF_phase_RV(phi, RV_range, CCF_phase_RV, label=None,
                       save_file_path=None, cmap=cmr.ember):
     for i in range(len(CCF_phase_RV)):
-        CCF_phase_RV[i] = CCF_phase_RV[i] - np.mean(CCF_phase_RV[i])
-        CCF_phase_RV[i] /= np.std(CCF_phase_RV[i])
+        CCF_phase_RV[i] = CCF_phase_RV[i] - np.nanmean(CCF_phase_RV[i][(RV_range < -100) | (RV_range > 100)])
+        CCF_phase_RV[i] /= np.nanstd(CCF_phase_RV[i][(RV_range < -100) | (RV_range > 100)])
     fig, ax = plt.subplots(figsize=(10.667, 3), constrained_layout=False)
     im = ax.imshow(
         CCF_phase_RV,
@@ -434,7 +527,7 @@ def plot_CCF_phase_RV(phi, RV_range, CCF_phase_RV, label=None,
     ax.set_title(r"$\Delta$ CCF ($\sigma$)")
     if save_file_path:
         plt.savefig(save_file_path, bbox_inches="tight", pad_inches=0.1)
-    return
+    return plt, CCF_phase_RV
 
 
 def find_nearest_idx(array, value):
@@ -458,7 +551,7 @@ def plot_CCF_Kp_Vsys(Kp_range, Vsys_range, CCF_Kp_Vsys, label=None,
     idx = find_nearest_idx(Vsys_range, Vsys_expected)
     mask = np.ones(len(Vsys_range), dtype=bool)
     mask[idx - RM_mask_size : idx + RM_mask_size] = False
-    stdev = np.std(CCF_Kp_Vsys[:, mask])
+    stdev = np.nanstd(CCF_Kp_Vsys[:, mask])
     maxx = (CCF_Kp_Vsys / stdev).max()
 
     loc = np.where(CCF_Kp_Vsys / stdev == maxx)
@@ -497,7 +590,7 @@ def plot_CCF_Kp_Vsys(Kp_range, Vsys_range, CCF_Kp_Vsys, label=None,
     if save_file_path:
         plt.savefig(save_file_path, bbox_inches="tight", pad_inches=0.1)
 
-    return
+    return plt, CCF_Kp_Vsys / stdev
 
 
 def loglikelihood_PCA(V_sys, K_p, d_phi, a, wl, planet_spectrum, star_spectrum, data):
@@ -750,7 +843,157 @@ def loglikelihood_sysrem(V_sys, K_p, d_phi, a, b, wl, planet_spectrum, data, sta
     return loglikelihood_sum
 
 
-def loglikelihood_high_res(wl, planet_spectrum, star_spectrum, data,
+#def loglikelihood_sysrem_ecc(dp, a, b, wl, planet_spectrum, data, star_spectrum=None):
+def loglikelihood_sysrem_ecc(dp, V_sys, omega, ecc, a, b, wl, planet_spectrum, data, star_spectrum=None):
+    """
+    Perform the loglikelihood calculation using SysRem. Based on N. Gibson 2021.
+    nord: number of spectral order.
+    nphi: number of time-resolved phases.
+    npix: number of wavelengths per spectral order.
+
+    Args:
+        
+        a (float):
+            Scale parameter for spectrum.
+        b (float or None):
+            Scale parameter for noise. If None, calculate loglikelihood using nulled b (b that maximizes logL).
+        wl (np.array of float):
+            Wavelength at which the model is defined.
+        planet_spectrum (np.array of float):
+            Observed flux of the planet (at distance = 1 pc). Should be broadened in the same way as the star_spectrum.
+
+        data (dict):
+            Data dictionary read using utility.read_high_res_data. All values should be prepared beforehand.
+            Has the following key-value pairs:
+                residuals (3D np.array of float):
+                    3D Array representing the residuals data after filtering.
+                    Shape: (nord x nphi x npix)
+                Bs (list of 2D np.array of float):
+                    A list of basis vectors returned by fast_filter.
+                    Shape: (nord x nphi x npix)
+                phi (np.array of float):
+                    Array of time-resolved phases.
+                    Shape (nphi, )
+                transit_weight (np.array of float):
+                    Transit model of the planet. A value of 1 is out of transit, and 0 is full transit.
+                    Shape (nphi, )
+                uncertainties (None or 3D np.array of float):
+                    Time and wavelength dependent uncertainties obtained from fit_uncertainties.
+                    Can be None only if b is also None.
+                    Shape: (nord x nphi x npix)
+
+    Returns:
+        Loglikelihood (float):
+            Loglikelihood value.
+    """
+
+    wl_grid = data["wl_grid"]
+    residuals = data["residuals"]
+    Bs = data["Bs"]
+    phi = data["phi"]
+    if star_spectrum is None:  # transmission
+        transit_weight = data["transit_weight"]
+        max_transit_depth = np.max(1 - transit_weight)
+    else:  # emission
+        flux = data["flux"]
+        flux_star = flux - residuals
+
+    try:
+        V_bary = data['V_bary']
+    except:
+        V_bary = sp.berv(dp)
+
+    uncertainties = data.get("uncertainties")  # in case we want to null uncertainties
+
+    nord, nphi, npix = residuals.shape
+
+    N = residuals.size
+
+
+    # Time-resolved total radial velocity
+    # important, this needs to be similar to the mocking case, meaning we have inverted velocities. Weird, but that's how it is.
+    #V_sys = sp.paramget('vsys', dp)
+    
+    # radial_velocity_p = V_sys - V_bary + RV_planet_ecc(dp) #- RV_star_ecc(dp)
+    # radial_velocity_s = V_sys - V_bary + RV_star_ecc(dp)
+
+    radial_velocity_p = V_sys - V_bary + RV_planet_ecc(dp, omega = omega, ecc = ecc) #- RV_star_ecc(dp)
+    radial_velocity_s = V_sys - V_bary + RV_star_ecc(dp, omega = omega, ecc = ecc)
+
+    # This is just for the injection because I moved it into the stellar restframe
+    
+    #radial_velocity_p = RV_planet_ecc(dp) - RV_star_ecc(dp)
+    #radial_velocity_s = 0 #V_sys + RV_star_ecc(dp)
+
+    delta_lambda_p = radial_velocity_p * 1e3 / constants.c
+    delta_lambda_s = radial_velocity_s * 1e3 / constants.c
+
+    # Initializing loglikelihood
+    loglikelihood_sum = 0
+    if b is not None:
+        loglikelihood_sum -= N * np.log(b)
+
+    # Looping through each order and computing total log-L by summing logLs for each obvservation/order
+
+    for i in range(nord):
+        wl_slice = wl_grid[i]  # Cropped wavelengths
+
+        models_shifted = np.zeros(
+            (nphi, npix)
+        )  # "shifted" model spectra array at each phase
+
+        for j in range(nphi):
+            wl_shifted_p = wl_slice * (1.0 - delta_lambda_p[j])
+            F_p = np.interp(wl_shifted_p, wl, planet_spectrum * a)
+
+
+            if star_spectrum is None:
+                models_shifted[j] = (1 - transit_weight[j]) / max_transit_depth * (-F_p) + 1
+                models_shifted[j] /= np.median(models_shifted[j])  # divide by the median over wavelength
+            else:
+                wl_shifted_s = wl_slice * (1.0 - delta_lambda_s[j])
+                F_s = np.interp(wl_shifted_s, wl, star_spectrum)
+                models_shifted[j] = F_p / F_s * flux_star[i, j]
+
+        B = Bs[i]
+        models_filtered = models_shifted - B @ models_shifted  # filter the model
+
+        if b is not None:
+            for j in range(nphi):
+                m = models_filtered[j] / uncertainties[i, j]
+                m2 = m.dot(m)
+                f = residuals[i, j] / uncertainties[i, j]
+                f2 = f.dot(f)
+                CCF = f.dot(m)
+                loglikelihood = -0.5 * (m2 + f2 - 2.0 * CCF) / (b**2)
+                loglikelihood_sum += loglikelihood
+
+        elif uncertainties is not None:  # nulled b
+            for j in range(nphi):
+                m = models_filtered[j] / uncertainties[i, j]
+                m2 = m.dot(m)
+                f = residuals[i, j] / uncertainties[i, j]
+                f2 = f.dot(f)
+                CCF = f.dot(m)
+                loglikelihood = -npix / 2 * np.log((m2 + f2 - 2.0 * CCF) / npix)
+                loglikelihood_sum += loglikelihood
+
+        else:  # nulled b and uncertainties
+            for j in range(nphi):
+                m = models_filtered[j]
+                m2 = m.dot(m)
+                f = residuals[i, j]
+                f2 = f.dot(f)
+                CCF = f.dot(m)
+                loglikelihood = -npix / 2 * np.log((m2 + f2 - 2.0 * CCF) / npix)
+                loglikelihood_sum += loglikelihood
+
+    # loglikelihood -= np.sum(np.log(uncertainties))
+    # loglikelihood -= N / 2 * np.log(2*np.pi)          (These two terms are normalization)
+
+    return loglikelihood_sum
+
+def loglikelihood_high_res(dp, wl, planet_spectrum, star_spectrum, data,
                         spectrum_type, method, high_res_params, high_res_param_names):
     """
     Return the loglikelihood given the observed flux, Keplerian velocity, and centered system velocity.
@@ -774,8 +1017,12 @@ def loglikelihood_high_res(wl, planet_spectrum, star_spectrum, data,
             Loglikelihood calculated based on which filtering method (specified in data['method']).
     """
 
-    K_p = high_res_params[np.where(high_res_param_names == "K_p")[0][0]]
-    V_sys = high_res_params[np.where(high_res_param_names == "V_sys")[0][0]]
+    eccentricity = high_res_params[np.where(high_res_param_names == "eccentricity")[0][0]]
+    omega = high_res_params[np.where(high_res_param_names == "omega")[0][0]]
+    #V_sys = high_res_params[np.where(high_res_param_names == "V_sys")[0][0]]
+
+    #print(eccentricity, omega)
+    V_sys = sp.paramget('vsys', dp)
 
     if "log_alpha_HR" in high_res_param_names:
         a = 10 ** high_res_params[np.where(high_res_param_names == "log_alpha_HR")[0][0]]
@@ -800,6 +1047,7 @@ def loglikelihood_high_res(wl, planet_spectrum, star_spectrum, data,
         b = None  # Nulling b
 
     if spectrum_type == "emission":
+        K_p = high_res_params[np.where(high_res_param_names == "K_p")[0][0]]
         if W_conv is not None:
             F_p = gaussian_filter1d(planet_spectrum, W_conv)
             F_s = gaussian_filter1d(star_spectrum, W_conv)
@@ -825,7 +1073,8 @@ def loglikelihood_high_res(wl, planet_spectrum, star_spectrum, data,
             F_p = planet_spectrum
         loglikelihood = 0
         for key in data.keys(): # loop through all the datasets
-            loglikelihood += loglikelihood_sysrem(V_sys, K_p, d_phi, a, b, wl, F_p, data[key])
+            #loglikelihood += loglikelihood_sysrem_ecc(dp, a, b, wl, F_p, data[key])
+            loglikelihood += loglikelihood_sysrem_ecc(dp, V_sys, omega, eccentricity, a, b, wl, F_p, data[key])
         return loglikelihood
     else:
         raise Exception("Spectrum type should be 'emission' or 'transmission'.")
@@ -871,7 +1120,7 @@ def remove_outliers(wl_grid, flux):
             fitted_spectra = np.polynomial.polynomial.polyval(wl_grid[i], coeffs)
             std = np.std(flux[i, j] - fitted_spectra)
             # Identify and replace 5σ outliers in the residual spectrum
-            outliers = np.abs(flux[i, j] - fitted_spectra) > 5 * std
+            outliers = np.abs(flux[i, j] - fitted_spectra) > 3 * std
 
             cleaned_flux[i, j, outliers] = np.interp(
                 wl_grid[i, outliers], wl_grid[i, ~outliers], flux[i, j, ~outliers]
@@ -899,7 +1148,7 @@ def transit_model(R_p, R_s, a, phi):
     return transit_weight
 
 
-def make_injection_data(data, data_dir, name, wl, planet_spectrum, K_p, V_sys,
+def make_injection_data_circular(data, data_dir, name, wl, planet_spectrum, K_p, V_sys,
                         method, a=None, continuum=None, W_conv=None, star_spectrum=None):
     residuals = data["residuals"]
     flux = data["flux"]
@@ -924,6 +1173,67 @@ def make_injection_data(data, data_dir, name, wl, planet_spectrum, K_p, V_sys,
         max_transit_depth = np.max(1 - transit_weight)
     # Time-resolved total radial velocity
     radial_velocity = V_sys + K_p * np.sin(2 * np.pi * phi)
+    delta_lambda = radial_velocity * 1e3 / constants.c
+
+    F_p_F_s = np.zeros((nord, nphi, npix))
+    F_p = np.zeros((nord, nphi, npix))
+
+    for i in range(nord):
+        wl_slice = wl_grid[i].copy()  # Cropped wavelengths
+        for j in range(nphi):
+            wl_shifted_p = wl_slice * (1.0 - delta_lambda[j])
+            if emission:
+                F_p_F_s[i, j, :] = np.interp(wl_shifted_p, wl, planet_spectrum
+                                    ) / np.interp(wl_slice, wl, star_spectrum)
+            else:
+                F_p[i, j, :] = (-np.interp(wl_shifted_p, wl, planet_spectrum)
+                    * (1 - transit_weight[j]) / max_transit_depth + 1)
+
+    if emission:
+        data_injected = (1 + F_p_F_s) * (flux - residuals)
+    else:
+        data_injected = F_p * flux
+
+    if method.lower() == "pca":
+        uncertainties = None
+    elif method.lower() == "sysrem":
+        uncertainties = fit_uncertainties(
+            data_injected, initial_guess=[0.1, np.mean(data_injected)]
+        )
+
+    prepare_high_res_data(data_dir, name, spectrum_type, method, data_injected,
+                          wl_grid, phi, uncertainties, transit_weight)
+
+    return
+
+
+
+
+def make_injection_data(data, data_dir, name, wl, planet_spectrum, V_sys, method, a=None, continuum=None, W_conv=None, star_spectrum=None):
+    residuals = data["residuals"]
+    flux = data["flux"]
+    wl_grid = data["wl_grid"]
+    phi = data["phi"]
+
+    nord, nphi, npix = residuals.shape
+    if continuum is not None and a is not None:
+        planet_spectrum = (planet_spectrum - continuum) * a + continuum
+    if W_conv is not None:
+        planet_spectrum = gaussian_filter1d(planet_spectrum, W_conv)
+    emission = star_spectrum is not None
+
+    if emission:
+        spectrum_type = "emission"
+        if W_conv is not None:
+            star_spectrum = gaussian_filter1d(star_spectrum, W_conv)
+        transit_weight = None
+    else:
+        spectrum_type = "transmission"
+        transit_weight = data["transit_weight"]
+        max_transit_depth = np.max(1 - transit_weight)
+    # Time-resolved total radial velocity
+    # TODO: Fix planet velocity!
+    radial_velocity = V_sys #+ K_p * np.sin(2 * np.pi * phi)
     delta_lambda = radial_velocity * 1e3 / constants.c
 
     F_p_F_s = np.zeros((nord, nphi, npix))

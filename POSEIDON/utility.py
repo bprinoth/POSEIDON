@@ -313,33 +313,36 @@ def get_id_within_node(comm, rank):
 
 
 def shared_memory_array(rank, comm, shape):
-    ''' 
-    Creates a numpy array shared in memory across multiple cores.
-    
-    Adapted from :
-    https://stackoverflow.com/questions/32485122/shared-memory-in-mpi4py
-    
-    '''
-    
-    # Create a shared array of size given by product of each dimension
-    size = np.prod(shape)
-    itemsize = MPI.DOUBLE.Get_size() 
+    #import numpy as np
+    #from mpi4py import MPI
 
-    if (rank == 0): 
-        nbytes = size * itemsize   # Array memory allocated for first process
-    else:  
-        nbytes = 0   # No memory storage on other processes
-        
-    # On rank 0, create the shared block
-    # On other ranks, get a handle to it (known as a window in MPI speak)
+    size = np.prod(shape)
+    dtype = np.float64
+    itemsize = dtype().itemsize  # always 8
+
+    if rank == 0:
+        nbytes = size * itemsize
+    else:
+        nbytes = 0
+
     new_comm = MPI.Comm.Split(comm)
-    win = MPI.Win.Allocate_shared(nbytes, itemsize, comm=new_comm) 
- 
-    # Create a numpy array whose data points to the shared memory
-    buf, itemsize = win.Shared_query(0) 
-    assert itemsize == MPI.DOUBLE.Get_size() 
-    array = np.ndarray(buffer=buf, dtype='d', shape=shape) 
-    
+    win = MPI.Win.Allocate_shared(
+        nbytes,
+        itemsize,           # disp_unit
+        comm=new_comm
+    )
+
+    buf, disp_unit = win.Shared_query(0)
+
+    # NO assertion here
+    # disp_unit is allowed to differ from itemsize
+
+    array = np.ndarray(
+        buffer=buf,
+        dtype=dtype,
+        shape=shape
+    )
+
     return array, win
 
 

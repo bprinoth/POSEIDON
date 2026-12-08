@@ -1157,6 +1157,7 @@ def compute_spectrum(planet, star, model, atmosphere, opac, wl,
                      Gauss_quad = 2, use_photosphere_radius = True,
                      device = 'cpu', y_p = np.array([0.0]),
                      return_albedo = False):
+    
     '''
     Calculate extinction coefficients, then solve the radiative transfer 
     equation to compute the spectrum of the model atmosphere.
@@ -1213,6 +1214,7 @@ def compute_spectrum(planet, star, model, atmosphere, opac, wl,
     if (check_atmosphere_physical(atmosphere, opac) == False):
         spectrum = np.empty(len(wl))
         spectrum[:] = np.NaN
+        print(check_atmosphere_physical(atmosphere, opac))
         return spectrum   # Unphysical => reject model
 
     # Unpack model properties
@@ -1667,6 +1669,7 @@ def compute_spectrum(planet, star, model, atmosphere, opac, wl,
             elif (device == 'gpu'):
                 F_p, dtau = emission_single_stream_GPU(T, dz, wl, kappa_tot, Gauss_quad)
 
+
         # With scattering, compute emission using PICASO's Toon implementation
         elif (scattering == True):
 
@@ -1837,7 +1840,6 @@ def compute_spectrum(planet, star, model, atmosphere, opac, wl,
 
             # Final spectrum is the planet-star flux ratio
             spectrum = F_p_obs / F_s_obs
-
         # If reflection is true, need to convert geometric albedo to observed flux
         if (reflection == True):
             
@@ -2245,7 +2247,7 @@ def set_priors(planet, star, model, data, prior_types = {}, prior_ranges = {}):
                              'fractional_scale_height': [0.1, 1], 
                              'r_i_real': [0, 10], 'r_i_complex': [1e-6, 100], 
                              'log_X_Mie' : [-30, -1], 'Delta_log_P' : [0, 9],
-                             'log_kappa_ir' : [-5, 0], 
+                             'log_kappa_IR' : [-5, 0], 
                              'log_gamma' : [-4, 1], 'log_gamma_2' : [-4, 1],
                              'T_equ' : [400, 3000], 'T_int' : [400, 3000],
                              'alpha_Line' : [0, 1], 'beta_Line' : [0.25, 2],

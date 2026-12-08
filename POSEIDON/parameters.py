@@ -825,8 +825,10 @@ def assign_free_params(param_species, bulk_species, object_type, PT_profile,
     if (high_res_method is not None):
 
         # Add required high-resolution retrieval parameters
-        high_res_params += ['K_p']
-        high_res_params += ['V_sys']
+        #high_res_params += ['K_p']
+        #high_res_params += ['V_sys']
+        high_res_params += ['eccentricity']
+        high_res_params += ['omega']
 
         # Add optional high-resolution retrieval parameters
         if (fix_W_conv_high_res == False):
